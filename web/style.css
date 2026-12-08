@@ -36,3 +36,7 @@ html,body {margin:0; width:100%; height:100%; overflow:hidden; background:transp
         height: 14px;
         display: block;
     }
+/* Display only the latest 4 messages */
+#chat > .card:nth-last-child(n+5) {
+    display: none !important;
+}
