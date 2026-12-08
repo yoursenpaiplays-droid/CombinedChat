@@ -1,0 +1,12 @@
+config.json
+.env
+*token*.json
+*credentials*.json
+build/
+bin/
+*.exe
+*.obj
+*.pdb
+*.ilk
+*.log
+.vs/

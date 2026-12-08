@@ -1,0 +1,38 @@
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&display=swap');
+:root {
+    --card-bg: #fff4ec;
+    --header-bg: #b54a4a;
+    --header-text: #ffffff;
+    --border-color: #5b2b7a;
+    --radius: 10px;
+    --font: 'Poppins', sans-serif;
+    --font-size: 18px;
+    --card-width: 360px;
+    --superchat-bg: linear-gradient(135deg, #ffd86b, #ff77e9);
+}
+* {box-sizing:border-box}
+html,body {margin:0; width:100%; height:100%; overflow:hidden; background:transparent; font-family:var(--font);}
+#chat {position:absolute;bottom:0;left:0;right:0; display:flex;flex-direction:column; align-items:flex-start; padding:24px 8px 10px;gap:34px;}
+.card {position:relative; width:var(--card-width); max-width:100%; background:var(--card-bg); border:2px solid var(--border-color);border-radius:var(--radius);box-shadow:0 3px 5px rgba(0,0,0,.15); animation:floatIn .6s cubic-bezier(.22,1,.36,1);flex-shrink:0;}
+.card header {display:flex;align-items:center;gap:7px;background:var(--header-bg); color:var(--header-text);padding:20px 10px 7px;border-bottom:2px solid var(--border-color);border-radius:8px 8px 0 0;font-weight:700;font-size:14px;}
+.name {min-width:0;overflow-wrap:anywhere;}
+.card header::after {content:'● ● ●';margin-left:auto;letter-spacing:4px;font-size:10px;opacity:.6;white-space:nowrap;}
+.platform {width:21px;height:16px;flex:none;border-radius:4px;display:grid;place-items:center;font-size:10px;font-weight:700;color:white;}
+.platform.youtube {background:#f00;} .platform.twitch {background:#9146ff;}
+.message {background:var(--card-bg);color:#3a1f47;font-size:var(--font-size);line-height:1.5;padding:10px 12px;border-radius:0 0 8px 8px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-height:60vh;overflow:hidden;}
+.paid .message {background:var(--superchat-bg);font-weight:700;}
+.card::before {content:'';display:block;position:absolute;top:-23px;left:-6px;right:-6px;height:40px;z-index:100;pointer-events:none;background:url('/static/snow.svg') no-repeat center / 100% 100%;filter:drop-shadow(0 2px 1px rgba(37,65,95,.20));}
+@keyframes floatIn {from {opacity:0;transform:translateY(14px) scale(.98);filter:blur(2px);}to {opacity:1;transform:translateY(0) scale(1);filter:blur(0);}}
+
+.platform.twitch {
+    background: #9146ff !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+}
+
+    .platform.twitch svg {
+        width: 14px;
+        height: 14px;
+        display: block;
+    }
