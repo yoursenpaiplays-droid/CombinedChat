@@ -12,12 +12,12 @@ stream.onmessage = ({data}) => {
   last = msg.seq;
   if (!['youtube','twitch'].includes(msg.source)) return;
   // Prevent duplicate bot messages across platforms
-if (botNames.has(msg.name.trim().toLowerCase())) {
+if (botNames.has(msg.name.trim().toLowerCase().replace(/^@/, ''))) {
     const key = msg.text.trim().replace(/\s+/g, ' ').toLowerCase();
     const now = Date.now();
 
     for (const [text, entry] of recentBotMessages) {
-        if (now - entry.time >= duplicateWindow) {
+        if (now - entry.time >= duplicateWindow) {const botNames = new Set(['streamlabs']);
             recentBotMessages.delete(text);
         }
     }
