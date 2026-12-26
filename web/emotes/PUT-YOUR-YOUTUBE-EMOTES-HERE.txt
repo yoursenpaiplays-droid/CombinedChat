@@ -1,0 +1,14 @@
+Copy your YouTube emote images here.
+
+Name each image the same as its exact chat shortcode, WITHOUT the two colons.
+
+Example:
+  :_sleepy:           -> _sleepy.png
+  :face-blue-smiling: -> face-blue-smiling.webp
+  :_ruvviSob:         -> _ruvviSob.png
+
+PNG, WebP, GIF, JPG and JPEG are supported.
+Keep the inner underscores, hyphens, and letter case exactly the same as the shortcode.
+Do not put literal colons in Windows filenames.
+Refresh the OBS browser source after adding or renaming images.
+Unknown shortcodes remain text. No images are included in the update.

@@ -5,6 +5,7 @@
 #include <winhttp.h>
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
@@ -18,6 +19,7 @@
 #include <string>
 #include <thread>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 using json = nlohmann::json;
 using namespace std::chrono_literals;
@@ -51,11 +53,105 @@ Reply http(const std::string& host, const std::string& path, const std::string& 
 std::mutex logMutex;
 void log(const std::string& s){std::lock_guard<std::mutex> l(logMutex); std::cout<<s<<std::endl;}
 std::mutex mu; std::condition_variable cv; std::deque<json> history; std::unordered_set<std::string> seen; std::deque<std::string> seenOrder; uint64_t seq=0;
-void publish(std::string source,std::string name,std::string text,std::string id="",bool paid=false){
-    if(text.empty()) return; std::lock_guard<std::mutex> l(mu);
-    if(!id.empty()){id=source+":"+id;if(!seen.insert(id).second)return;seenOrder.push_back(id);if(seenOrder.size()>1000){seen.erase(seenOrder.front());seenOrder.pop_front();}}
-    history.push_back({{"seq",++seq},{"source",source},{"name",name},{"text",text},{"paid",paid}});
-    if(history.size()>100)history.pop_front();cv.notify_all();
+void publish(
+    std::string source,
+    std::string name,
+    std::string text,
+    std::string id = "",
+    bool paid = false,
+    std::string authorId = "",
+    json fragments = json::array()
+) {
+    if (text.empty()) return;
+
+    std::lock_guard<std::mutex> l(mu);
+
+    if (!id.empty()) {
+        std::string key = source + ":" + id;
+
+        if (!seen.insert(key).second) return;
+
+        seenOrder.push_back(key);
+
+        if (seenOrder.size() > 1000) {
+            seen.erase(seenOrder.front());
+            seenOrder.pop_front();
+        }
+    }
+
+    history.push_back({
+        { "seq", ++seq },
+        { "action", "message" },
+        { "id", id },
+        { "authorId", authorId },
+        { "source", source },
+        { "name", name },
+        { "text", text },
+        { "paid", paid },
+        { "fragments", std::move(fragments) }
+        });
+
+    if (history.size() > 100)
+        history.pop_front();
+
+    cv.notify_all();
+}
+void removeChat(
+    std::string source,
+    std::string action,
+    std::string target = ""
+) {
+    if (action != "clear" && target.empty())
+        return;
+
+    std::lock_guard<std::mutex> l(mu);
+
+    if (action == "delete") {
+        std::string key = source + ":" + target;
+
+        if (seen.insert(key).second)
+            seenOrder.push_back(key);
+
+        while (seenOrder.size() > 1000) {
+            seen.erase(seenOrder.front());
+            seenOrder.pop_front();
+        }
+    }
+
+    history.erase(
+        std::remove_if(
+            history.begin(),
+            history.end(),
+            [&](const json& m) {
+                if (m.value("source", "") != source)
+                    return false;
+
+                if (m.value("action", "") != "message")
+                    return false;
+
+                if (action == "delete")
+                    return m.value("id", "") == target;
+
+                if (action == "clear_user")
+                    return m.value("authorId", "") == target;
+
+                return action == "clear";
+            }
+        ),
+        history.end()
+    );
+
+    history.push_back({
+        { "seq", ++seq },
+        { "action", action },
+        { "source", source },
+        { "target", target }
+        });
+
+    if (history.size() > 100)
+        history.pop_front();
+
+    cv.notify_all();
 }
 // Official REST streaming endpoint; no gRPC runtime or generated protobuf code.
 void youtube(std::string key,std::string video){
@@ -104,11 +200,47 @@ void youtube(std::string key,std::string video){
                 if(j.contains("error")){log("[YouTube] API returned an error in the stream; restart after checking credentials or quota.");apiError=true;return;}
                 if(!received){log("[YouTube] Receiving live chat.");received=true;}
                 if(j.contains("nextPageToken"))page=j.at("nextPageToken").get<std::string>();
-                for(const auto& item:j.value("items",json::array())){
-                    if(!item.contains("snippet")||!item.contains("authorDetails"))continue;
-                    const auto& s=item.at("snippet");auto type=s.value("type","");
-                    if(type!="textMessageEvent"&&type!="superChatEvent"&&type!="superStickerEvent"&&type!="memberMilestoneChatEvent")continue;
-                    publish("youtube",item.at("authorDetails").value("displayName","Viewer"),s.value("displayMessage",""),item.value("id",""),type=="superChatEvent"||type=="superStickerEvent");
+                for (const auto& item : j.value("items", json::array())) {
+                    if (!item.contains("snippet")) continue;
+                    const auto& snippet = item.at("snippet");
+                    const auto type = snippet.value("type", "");
+
+                    // Process silent moderation events before requiring authorDetails.
+                    if (type == "messageDeletedEvent") {
+                        removeChat("youtube", "delete",
+                            snippet.value("messageDeletedDetails", json::object())
+                                   .value("deletedMessageId", ""));
+                        continue;
+                    }
+                    if (type == "messageRetractedEvent") {
+                        removeChat("youtube", "delete",
+                            snippet.value("messageRetractedDetails", json::object())
+                                   .value("retractedMessageId", ""));
+                        continue;
+                    }
+                    if (type == "tombstone") {
+                        removeChat("youtube", "delete", item.value("id", ""));
+                        continue;
+                    }
+                    if (type == "userBannedEvent") {
+                        removeChat("youtube", "clear_user",
+                            snippet.value("userBannedDetails", json::object())
+                                   .value("bannedUserDetails", json::object())
+                                   .value("channelId", ""));
+                        continue;
+                    }
+
+                    if (!item.contains("authorDetails")) continue;
+                    if (type != "textMessageEvent" &&
+                        type != "superChatEvent" &&
+                        type != "superStickerEvent" &&
+                        type != "memberMilestoneChatEvent") continue;
+
+                    const auto& author = item.at("authorDetails");
+                    publish("youtube", author.value("displayName", "Viewer"),
+                            snippet.value("displayMessage", ""), item.value("id", ""),
+                            type == "superChatEvent" || type == "superStickerEvent",
+                            author.value("channelId", snippet.value("authorChannelId", "")));
                 }
                 if(j.contains("offlineAt")&&!j.at("offlineAt").is_null())ended=true;
             });
@@ -138,6 +270,59 @@ TwitchToken tokenFrom(const json& j){return {j.at("access_token").get<std::strin
 void refreshTwitch(const std::string& client,TwitchToken& t){auto r=http("id.twitch.tv","/oauth2/token","POST",formHeader,"client_id="+encode(client)+"&grant_type=refresh_token&refresh_token="+encode(t.refresh));if(r.status!=200){log("[Twitch] Refresh failed; authorization required again.");t=tokenFrom(twitchLogin(client));}else t=tokenFrom(r.body);}
 std::string headers(const std::string& client,const TwitchToken& t){return "Client-Id: "+client+"\r\nAuthorization: Bearer "+t.access+"\r\n";}
 std::string validate(const std::string& client,const TwitchToken& t){auto v=http("id.twitch.tv","/oauth2/validate","GET","Authorization: OAuth "+t.access+"\r\n");if(v.status!=200||v.body.value("client_id","")!=client)throw std::runtime_error("Twitch token validation failed");return v.body.at("user_id").get<std::string>();}
+// Twitch already supplies ordered text/emote fragments in EventSub.
+// Keep only the small fields the overlay needs. No extra API request.
+json twitchFragments(const json& message) {
+    json result = json::array();
+    auto parts = message.value("fragments", json::array());
+    if (!parts.is_array()) return result;
+    for (const auto& part : parts) {
+        if (!part.is_object()) continue;
+        json out = {{"text", part.value("text", "")}};
+        if (part.value("type", "") == "emote" &&
+            part.contains("emote") && part["emote"].is_object()) {
+            const auto& emote = part["emote"];
+            out["emoteId"] = emote.value("id", "");
+            bool animated = false;
+            const auto formats = emote.value("format", json::array());
+            if (formats.is_array()) {
+                for (const auto& format : formats)
+                    if (format == "animated") animated = true;
+            }
+            out["animated"] = animated;
+        }
+        result.push_back(std::move(out));
+    }
+    return result;
+}
+
+// Derive YouTube shortcode -> local filename from web/emotes.
+// Example: _sleepy.png becomes :_sleepy:; face-blue-smiling.webp becomes
+// :face-blue-smiling:. Known file types only; no network lookups.
+json localEmoteMap(const std::filesystem::path& dir) {
+    json result = json::object();
+    std::error_code ec;
+    std::filesystem::directory_iterator it(dir, ec), end;
+    for (; !ec && it != end; it.increment(ec)) {
+        std::error_code fileError;
+        if (!it->is_regular_file(fileError) || fileError) continue;
+        const auto path = it->path();
+        auto ext = path.extension().u8string();
+        std::transform(ext.begin(), ext.end(), ext.begin(),
+            [](unsigned char c) {return static_cast<char>(std::tolower(c));});
+        if (ext != ".png" && ext != ".webp" && ext != ".gif" &&
+            ext != ".jpg" && ext != ".jpeg") continue;
+        const auto stem = path.stem().u8string();
+        if (stem.empty() || stem.size() > 100) continue;
+        if (!std::all_of(stem.begin(), stem.end(), [](unsigned char c) {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                (c >= '0' && c <= '9') || c == '_' || c == '-';
+        })) continue;
+        result[":" + stem + ":"] = path.filename().u8string();
+    }
+    return result;
+}
+
 // A fresh connection after a disconnect is deliberately used in this starter.
 void twitch(std::string client,std::string login){
     if(client.empty()){log("[Twitch] Disabled (add client ID to config.json).");return;}
@@ -159,9 +344,55 @@ void twitch(std::string client,std::string login){
             if(type==WINHTTP_WEB_SOCKET_UTF8_FRAGMENT_BUFFER_TYPE||type==WINHTTP_WEB_SOCKET_BINARY_FRAGMENT_BUFFER_TYPE)continue;
             auto j=json::parse(frame,nullptr,false);frame.clear();if(!j.is_object())continue;
             auto kind=j.at("metadata").value("message_type","");
-            if(kind=="session_welcome"&&!subscribed){auto sid=j.at("payload").at("session").at("id");json b={{"type","channel.chat.message"},{"version","1"},{"condition",{{"broadcaster_user_id",channel},{"user_id",user}}},{"transport",{{"method","websocket"},{"session_id",sid}}}};
-                auto r=http("api.twitch.tv","/helix/eventsub/subscriptions","POST",headers(client,t)+"Content-Type: application/json\r\n",b.dump());if(r.status!=202)throw std::runtime_error("Subscription HTTP "+std::to_string(r.status));subscribed=true;log("[Twitch] Connected to chat.");
-            }else if(kind=="notification") {const auto& e=j.at("payload").at("event");publish("twitch",e.value("chatter_user_name","Viewer"),e.at("message").value("text",""),e.value("message_id",""),e.contains("cheer")&&!e["cheer"].is_null());}
+            if (kind == "session_welcome" && !subscribed) {
+                auto sid = j.at("payload").at("session").at("id");
+                for (const std::string type : {
+                    "channel.chat.message",
+                    "channel.chat.message_delete",
+                    "channel.chat.clear_user_messages",
+                    "channel.chat.clear"
+                }) {
+                    json b = {
+                        {"type", type},
+                        {"version", "1"},
+                        {"condition", {
+                            {"broadcaster_user_id", channel},
+                            {"user_id", user}
+                        }},
+                        {"transport", {
+                            {"method", "websocket"},
+                            {"session_id", sid}
+                        }}
+                    };
+                    auto r = http("api.twitch.tv", "/helix/eventsub/subscriptions",
+                                  "POST", headers(client, t) +
+                                  "Content-Type: application/json\r\n", b.dump());
+                    if (r.status != 202)
+                        throw std::runtime_error("Subscription failed: " + type +
+                                                 " HTTP " + std::to_string(r.status));
+                }
+                subscribed = true;
+                log("[Twitch] Connected to chat with moderation support.");
+            } else if (kind == "notification") {
+                const auto& payload = j.at("payload");
+                const auto& event = payload.at("event");
+                const auto type = payload.at("subscription").value("type", "");
+
+                if (type == "channel.chat.message") {
+                    publish("twitch", event.value("chatter_user_name", "Viewer"),
+                            event.at("message").value("text", ""),
+                            event.value("message_id", ""),
+                            event.contains("cheer") && !event["cheer"].is_null(),
+                            event.value("chatter_user_id", ""),
+                            twitchFragments(event.at("message")));
+                } else if (type == "channel.chat.message_delete") {
+                    removeChat("twitch", "delete", event.value("message_id", ""));
+                } else if (type == "channel.chat.clear_user_messages") {
+                    removeChat("twitch", "clear_user", event.value("target_user_id", ""));
+                } else if (type == "channel.chat.clear") {
+                    removeChat("twitch", "clear");
+                }
+            }
             else if(kind=="revocation"){log("[Twitch] Subscription revoked; restart to authorize again.");return;}
             else if(kind=="session_reconnect")break;
             auto now=std::chrono::steady_clock::now();if(now>=t.expiry)break;
@@ -184,6 +415,12 @@ int main(){
         if(!server.set_mount_point("/static",web))throw std::runtime_error("Missing web folder; run build.bat");
         auto file=[web](const std::string& name,httplib::Response& res){std::ifstream in(std::filesystem::path(web)/name,std::ios::binary);if(!in){res.status=404;return;}res.set_content(std::string(std::istreambuf_iterator<char>(in),{}),"text/html; charset=utf-8");};
         server.Get("/",[&](const auto&,auto& res){file("dashboard.html",res);});
+        server.Get("/emote-map", [web](const auto&, auto& res) {
+            res.set_header("Cache-Control", "no-cache");
+            res.set_content(localEmoteMap(std::filesystem::path(web) / "emotes").dump(),
+                            "application/json; charset=utf-8");
+        });
+
         server.Get(R"(/chat(?:/youtube|/twitch)?)",[&](const auto&,auto& res){file("overlay.html",res);});
         server.Post("/test",[](const httplib::Request& req,httplib::Response& res){if(req.get_header_value("Origin")!="http://127.0.0.1:8787"){res.status=403;return;}publish("youtube","BunnyEnjoyer","Hiii Ruvvi!! 🐰");publish("twitch","SleepyBun","Good luck with the stream!");res.set_content("OK","text/plain");});
         server.Get("/events",[](const httplib::Request& req,httplib::Response& res){

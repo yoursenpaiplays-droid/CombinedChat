@@ -1,0 +1,36 @@
+RuvviChat Lite — emote update
+============================
+
+Back up src/main.cpp and web/chat.js in your existing RuvviChatLite project.
+Close the app, then extract this ZIP into the existing project folder (the one
+containing build.bat). Replace only src/main.cpp and web/chat.js. The web/emotes
+folder is for your own local images. Your CSS, config.json, credentials and
+original build scripts remain untouched.
+
+From the x64 Native Tools Command Prompt:
+  cd /d "%USERPROFILE%\Downloads\RuvviChatLite"
+  build.bat
+  start.bat
+
+Refresh your OBS browser source cache.
+
+Twitch: native global, channel, follower and subscriber emotes are rendered from
+official EventSub emote fragments (CDN images; Internet required). Animated
+emotes fall back to static and then text if unavailable. No new packages, API
+scopes or authentication setup are introduced.
+
+YouTube: Unicode emoji remain text. Custom/membership and YouTube global graphics
+require local image files. YouTube's documented live-chat API does not expose
+their image URLs. Copy each image to web/emotes and name it according to the
+exact shortcode with the two surrounding colons removed. Example:
+:_sleepy: -> _sleepy.png. Filename matching is case sensitive. Unknown codes
+remain text. Adding emotes only requires refreshing the browser source, not
+rebuilding. No Chrome extension, browser tab or separate runtime is needed.
+
+The existing moderation-event code, four-card cap, top alignment, duplicate
+Streamlabs filter, original theme and credentials are retained. This update
+does not fix a platform failing to send deletion/retraction events.
+
+The frontend passed simulated tests. The full Windows build and actual API
+message delivery have not been tested here. This patch is based on the most
+recent supplied main.cpp and chat.js; back up any later local changes first.
